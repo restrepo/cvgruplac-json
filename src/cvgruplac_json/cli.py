@@ -89,8 +89,8 @@ def _gruplac(path):
         c = Counter({k: d["counts"][k] for k in GRUPLAC_COUNTS}) + Counter(gruplacs=1)
         if not _STATE["products"]:
             return matches, c, None, None
-        periods, lines, summaries = gruplac_summary(d)
-        return matches, c, (periods, [_dumps(x) for x in lines], summaries), None
+        periods, lines, summaries, institutions = gruplac_summary(d)
+        return matches, c, (periods, [_dumps(x) for x in lines], summaries, institutions), None
     except Exception as e:
         return [], Counter(), None, f"{path}: {type(e).__name__}: {e}"
 
@@ -171,8 +171,8 @@ def run(cvlac, gruplac, out, workers=4, only=None, products=False, log=print):
             for h, group, gid in matches:
                 _STATE["index"].setdefault(h, []).append((group, gid))
             if summary:
-                periods, lines, summaries = summary
-                for x in builder.add_gruplac((periods, [], summaries)):
+                periods, lines, summaries, institutions = summary
+                for x in builder.add_gruplac((periods, [], summaries, institutions)):
                     pf.write(_dumps(x) + "\n")
                 for x in lines:
                     pf.write(x + "\n")

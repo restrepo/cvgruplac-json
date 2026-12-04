@@ -35,6 +35,7 @@ import re
 import unicodedata
 import zlib
 
+from .affiliation import apply_evidence, group_evidence, institutions, is_group_member, unique
 from .link import SECTIONS, products, record_title, record_year
 from .product_hash import title_key
 
@@ -187,19 +188,24 @@ def gruplac_summary(gruplac):
     with no cvlac id and no DOI is a line already; the others are summaries to merge."""
     group = gruplac.get("col") or gruplac["nro"]
     lines, summaries = [], []
+    periods = member_periods(gruplac)
     for section, kind, rec in products(gruplac):
         by_id = {a.get("product_hash"): a.get("id") for a in rec.get("authors") or [] if a.get("product_hash")}
         cv = [(x["id"], by_id.get(x["id"]), "verified" not in x) for x in rec["scrapping_ids"] if x["source"] == "cvlac"]
         unver = {x["id"] for x in rec["scrapping_ids"] if x["source"] == "cvlac" and "verified" in x}
         auth = [(a["product_hash"], _pack(a)) for a in rec.get("authors") or [] if a.get("product_hash") in unver]
+        evidence = group_evidence(gruplac, rec, periods, record_year(rec))
         dk = doi_key(rec)
         if not cv and not dk:
             sids = [{"id": rec["id"], "source": "gruplac", "group": group}]
-            lines.append(_line(rec["id"], kind, section, rec, "gruplac", [group], [], sids, []))
+            resolved = apply_evidence(rec, {group: evidence}, [])
+            lines.append(_line(rec["id"], kind, section, resolved, "gruplac", [group], [], sids, []))
             continue
         body = None if any(v for *_, v in cv) else zlib.compress(json.dumps([section, kind, rec]).encode())
-        summaries.append((group, rec["id"], cv, dk, body, auth))
-    return member_periods(gruplac), lines, summaries
+        summaries.append((group, rec["id"], cv, dk, body, auth, _pack(evidence) if evidence else None))
+    listed = gruplac.get("institutions")
+    group_institutions = {group: unique(institutions(listed))} if isinstance(listed, list) else {}
+    return periods, lines, summaries, group_institutions
 
 
 class ProductBuilder:
@@ -212,6 +218,7 @@ class ProductBuilder:
         self.cod_of = {}  # cvlac id -> cod_rh, for owners not seen in a GrupLAC
         self.authors = {}  # cvlac id -> packed author entry, for owners merged into another owner's line
         self.clusters = None
+        self.group_institutions = {}
 
     def _n(self, key):
         i = self.node.get(key)
@@ -238,10 +245,11 @@ class ProductBuilder:
 
     def add_gruplac(self, summary):
         """Add one gruplac_summary; returns its standalone lines."""
-        periods, lines, summaries = summary
+        periods, lines, summaries, group_institutions = summary
+        self.group_institutions.update(group_institutions)
         for cod, per in periods.items():
             self.periods.setdefault(cod, []).extend(per)
-        for group, gid, cv, dk, body, auth in summaries:
+        for group, gid, cv, dk, body, auth, evidence in summaries:
             for cid, a in auth:
                 self.authors.setdefault(cid, a)
             g = self._n("g:" + gid)
@@ -251,7 +259,7 @@ class ProductBuilder:
                     self.cod_of.setdefault(cid, cod)
             if dk:
                 self.doi.setdefault(dk, []).append(g)
-            self.gr.append((group, gid, cv, body))
+            self.gr.append((group, gid, cv, body, evidence))
         return lines
 
     def merge(self):
@@ -268,11 +276,13 @@ class ProductBuilder:
         for i in range(len(self.parent)):
             r = self._find(i)
             size[r] = size.get(r, 0) + 1
-        new = lambda: {"gr": [], "cv": {}, "body": None, "doi": False}  # noqa: E731
+        new = lambda: {"gr": [], "cv": {}, "body": None, "doi": False, "evidence": []}  # noqa: E731
         roots = {}
-        for group, gid, cv, body in self.gr:
+        for group, gid, cv, body, evidence in self.gr:
             c = roots.setdefault(self._find(self.node["g:" + gid]), new())
             c["gr"].append((group, gid))
+            if evidence:
+                c["evidence"].append((group, evidence))
             for cid, cod, ver in cv:
                 o = c["cv"].setdefault(cid, {"cod": cod, "in_group": True, "verified": ver})
                 o["verified"] = o["verified"] or ver
@@ -288,6 +298,7 @@ class ProductBuilder:
             ver = [cid for cid, o in c["cv"].items() if o["verified"]]
             c["primary"] = ver[0] if ver else None
             c["id"] = c["gr"][0][1] if c["gr"] else c["primary"]
+        self.gr.clear()
         self.clusters = roots
 
     def wanted_authors(self):
@@ -309,10 +320,28 @@ class ProductBuilder:
             self.authors[cid] = a
 
     def _cluster_line(self, c, section, kind, rec, source, periods):
-        others = [(cid, _unpack(self.authors[cid])) for cid in c["cv"] if cid in self.authors]
+        others = [(cid, _unpack(self.authors[cid])) for cid in c["cv"] if cid in self.authors and cid != c["primary"]]
+        groups, original = {}, []
+        if c["gr"]:
+            for group, evidence in c["evidence"]:
+                members = groups.setdefault(group, {})
+                for cod, affiliations in _unpack(evidence).items():
+                    members[cod] = unique(members[cod] + affiliations) if cod in members else affiliations
+            original = [author for cid, author in others if c["cv"][cid]["verified"]]
+            if c["primary"] is not None:
+                cod = c["cv"][c["primary"]]["cod"]
+                if cod and (author := owner_author(rec, cod)):
+                    original.append(author)
         if others:
             rec = merge_authors(rec, others)
         year = record_year(rec)
+        for group in {group for group, _ in c["gr"]} & self.group_institutions.keys():
+            for author in rec.get("authors") or []:
+                cod = author.get("id")
+                if cod and is_group_member(group, year, periods.get(cod, ())):
+                    groups.setdefault(group, {}).setdefault(cod, self.group_institutions[group])
+        if groups:
+            rec = apply_evidence(rec, groups, original)
         owners = []
         for cid, o in c["cv"].items():
             e = {"cod_rh": o["cod"], "cvlac_id": cid}

@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- Resolve institutional affiliations for eligible GrupLAC members in merged product lines and include an
+  author-level audit of the original evidence, eligibility and attribution rule.
+
 ## [0.4.1] - 2026-11-19
 
 ### Changed

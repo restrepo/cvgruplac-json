@@ -169,6 +169,15 @@ Escribe además `unidos/products.jsonl.gz`, con una línea por producto distinto
   Esas entradas llevan `"cvgruplac": {"merged_from": <id de CvLAC>, "name_match": "exact" | "words" | "spelling" | null}`,
   y `authors_count` sube si era menor que el número de autores. Por eso los CvLAC de esos dueños se leen una vez más
   antes de la tercera pasada.
+- **Afiliaciones institucionales.** Para los integrantes cuyo periodo cubre el año del producto, se usan las
+  instituciones que lista el GrupLAC, con su estado de aval como evidencia. Una sola institución del grupo se
+  asigna directamente. Si hay varias, se conserva la intersección con el CvLAC original cuando existe una
+  coincidencia por ROR o por nombre normalizado. En los demás casos se conservan las instituciones originales
+  del CvLAC. Cada grupo se evalúa por separado y se conserva la unión de los resultados y las afiliaciones
+  a grupos de investigación. El campo `record.authors[].affiliation_resolution` registra la evidencia y la regla
+  aplicada. Cuando falta evidencia utilizable del CvLAC y hay varias instituciones candidatas, la atribución
+  queda pendiente. Se conserva la institución declarada de una tesis cuando la regla deja pendiente esta
+  atribución o el grupo carece de instituciones.
 - **`possible_duplicates.jsonl.gz`**: grupos de líneas de personas distintas, de productos que ningún grupo lista,
   con el mismo título (20 letras o más), tipo y año, que no se unieron por no tener DOI en común. Pueden ser el
   mismo producto en dos CV o productos distintos con el mismo título; no se unen.
